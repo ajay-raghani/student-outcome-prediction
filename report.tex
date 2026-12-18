@@ -1,0 +1,153 @@
+\documentclass[a4paper,11pt]{article}
+\usepackage[T1]{fontenc}\usepackage[utf8]{inputenc}\usepackage{lmodern}
+\input{glyphtounicode}\pdfgentounicode=1
+\usepackage[margin=2.3cm]{geometry}\usepackage{booktabs,graphicx,float,microtype,array}
+\usepackage[section]{placeins}\usepackage[hidelinks]{hyperref}\usepackage{xurl}
+\setlength{\parskip}{6pt}\setlength{\parindent}{0pt}
+\title{Beyond Grades: Exploring Factors Affecting\\Student Achievement and Dropout Rates}
+\author{Ajay Raghani}\date{Project report, December 2026}
+\begin{document}\maketitle
+\begin{abstract}\noindent
+This project predicts whether a higher education student will drop out, remain enrolled or graduate, using 4,424 records from a Portuguese institution. Six models were compared under one protocol: all choices were made by cross-validation on 80\% of the students, and the other 20\% were used once, at the end. The tuned models were almost indistinguishable in cross-validation (macro F1 0.72 to 0.73). The selected model, XGBoost, reached 73.1\% accuracy and a macro F1 of 0.68 on the test set, finding 69\% of dropouts. Still-enrolled students were the hardest to identify. Class weighting raised macro F1, and tuning helped little. First-semester results gave most of the gain over enrolment information alone.
+\end{abstract}
+\section{Introduction}
+This project aims to predict student academic outcomes by implementing machine learning models. School dropout is a serious issue that affects a country's education system as well as its economy, considering the substantial investment governments put into education. Timely intervention is crucial to prevent students from dropping out.
+
+Earlier research shows that dropout is linked to a group of variables, and not to a single factor. In a study of 2,970 first-year students in Portugal, Casanova et al.\ (2018) found that academic performance was central to whether students stayed, while factors such as sex, type of course and the mother's education played different roles at different performance levels.
+
+Through an analysis of educational and socioeconomic data, machine learning could help institutions identify students at risk and offer support sooner. This report addresses three questions:
+\begin{enumerate}\setlength{\itemsep}{0pt}
+\item How well can machine learning models predict whether a student will drop out, remain enrolled or graduate?
+\item Which factors do the predictions rely on most?
+\item How much accuracy is lost when predictions are made earlier?
+\end{enumerate}
+\section{Data}
+The dataset was created by Realinho et al.\ (2021) and is available from the UCI Machine Learning Repository under a CC BY 4.0 licence. The version used here has 4,424 students, 34 features and one outcome. It has no missing values or duplicate rows. The features cover demographics, family background, finances, the economy, and results in the first and second semesters. The outcome is the student's status at the end of the normal length of the course.
+
+\textbf{Class distribution.} The dataset is imbalanced (Figure~\ref{fig:class}). ``Graduate'' accounts for about half of the students, surpassing both other classes. This raises the possibility of models becoming biased toward the majority class and performing poorly on the minority classes. A model that always predicts ``Graduate'' would be right about half the time while finding no dropouts at all, so accuracy alone is not enough to judge a model.
+\begin{figure}[!htb]\centering\includegraphics[width=.6\linewidth]{figures/class_distribution.png}\caption{Share and number of students in each outcome class.}\label{fig:class}\end{figure}
+
+\section{Exploratory data analysis}
+\subsection{Relationships between features}
+We use a Pearson correlation heatmap to examine the relationships between features (Figure~\ref{fig:heat}). Blue shows a negative correlation and red a positive one. Only numeric and yes/no features are included. Features such as nationality and occupation are stored as code numbers with no order, so for those we use Cram\'er's V, which runs from 0 (no association) to 1 (complete association).
+\begin{figure}[!htb]\centering\includegraphics[width=.85\linewidth]{figures/heatmap.png}\caption{Correlation between features. Values of 0.3 or stronger are printed; ``1st sem'' and ``2nd sem'' features count curricular units, except for grade.}\label{fig:heat}\end{figure}
+
+\textbf{Nationality and international status.} These are completely associated (Cram\'er's V = 1.00). This is not surprising, since the dataset is Portuguese and international status follows from nationality.
+
+\textbf{Parental occupation.} The occupations of the mother and father are clearly associated (V = 0.58), as are their qualifications (V = 0.44). This could suggest similar socioeconomic backgrounds, or sectors of employment that are accessible to both parents in a household.
+
+\textbf{Semester performance.} There are strong positive correlations between the two semesters, for example 0.90 for units approved and 0.84 for grades. Features from the same semester are also related, such as first-semester units enrolled and approved (0.77). This implies that students' performance is stable between semesters.
+
+\textbf{Multicollinearity.} These high correlations mean that several features carry much of the same information. Tree-based models can still predict well in this situation, but the importance of a single feature becomes harder to interpret.
+\subsection{Outcomes by student group}
+Figure~\ref{fig:groups} compares outcomes within groups. These are associations, not evidence of cause.
+\begin{figure}[!htb]\centering\includegraphics[width=.86\linewidth]{figures/outcome_by_group.png}\caption{Outcomes within student groups.}\label{fig:groups}\end{figure}
+
+\begin{itemize}\setlength{\itemsep}{0pt}
+\item \textbf{Finances:} 86.6\% of students whose fees were not up to date dropped out, against 24.7\% of the others. Debtors also dropped out more often (62.0\% against 28.3\%). Scholarship holders graduated more often (76.0\% against 41.3\%).
+\item \textbf{Gender:} 45.1\% of men dropped out, against 25.1\% of women.
+\item \textbf{Displaced students} graduated more often than others (54.6\% against 44.3\%).
+\item \textbf{Attendance:} evening students dropped out more often than daytime students (42.9\% against 30.8\%).
+\item \textbf{Special educational needs:} only 51 students are in this group, too few for a firm conclusion.
+\end{itemize}
+\subsection{Correlation with the outcome}
+\begin{figure}[!htb]\centering\includegraphics[width=.8\linewidth]{figures/correlation.png}\caption{Correlation with the outcome, coded 0 for Dropout, 1 for Enrolled and 2 for Graduate. Gender is coded 1 for male.}\label{fig:corr}\end{figure}
+
+Courses passed in the second semester has the strongest correlation with the outcome (0.62), followed by second-semester grade (0.57). Age at enrolment ($-0.24$) and debt ($-0.24$) are negatively related: older students and debtors tended to have worse outcomes (Figure~\ref{fig:corr}).
+
+Academic performance and financial stability stand out. Macroeconomic indicators such as the inflation rate ($-0.03$) and the unemployment rate (0.01) show almost no linear relationship with the outcome.
+\section{Method}
+\subsection{Evaluation}
+ The students were split once into 3,539 for training and 885 for testing, keeping the class proportions equal. All comparisons and choices used the same five cross-validation folds within the training set. The main score is macro F1, the average F1 over the three classes, because accuracy can hide weak results on the smallest class.
+
+\subsection{Models}
+We tested several models to see which could best manage the complexity of the dataset. Features that are category codes, such as course, were one-hot encoded.
+\begin{itemize}\setlength{\itemsep}{2pt}
+\item \textbf{Random forest (RF)} averages many decision trees, each built on a random sample of students and features. It was chosen for its robustness to overfitting compared with a single tree.
+\item \textbf{Gradient boosting (GBM)} builds trees one after another, with each new tree correcting the errors of the previous ones. It offers many options for customisation, which makes tuning more relevant.
+\item \textbf{XGBoost (XGB)} is an efficient implementation of gradient boosting, noted for its speed and performance. It adds regularisation, which helps reduce overfitting.
+\item \textbf{LightGBM (LGBM)} is another gradient boosting method, known for its efficiency on large datasets. It grows trees leaf by leaf, always splitting where the gain is largest.
+\item \textbf{Bagged forest} trains several random forests on different samples of the training data and combines their predictions, using the ensemble's strength to limit overfitting.
+\end{itemize}
+Two baselines show what these models add: always predicting the largest class, and logistic regression.
+\subsection{Choices tested}
+\textbf{Class imbalance.} Three options were compared: no correction, class weights, and undersampling the larger classes to the size of the smallest. Class weights make mistakes on smaller classes count more during training. Undersampling was applied only inside the training folds, so every option was scored on the same students.
+
+\textbf{Feature selection.} The full set of 34 features was compared with a reduced set of 23, which leaves out 11 features such as nationality, parental qualifications and the inflation rate.
+
+\textbf{Tuning.} Each tree model was tuned by randomised search, with 20 settings per model and 10 for the bagged forest. Logistic regression was tuned over eight values of its regularisation strength.
+\section{Results}
+\subsection{Choices made by cross-validation}
+\begin{table}[!htb]\centering\caption{Average cross-validated scores across six models, by method of handling imbalance.}\label{tab:imb}
+\begin{tabular}{lccc}\toprule Method & Accuracy & Macro F1 & AUC\\\midrule No correction & 0.772 & 0.694 & 0.890\\ Class weights & 0.764 & \textbf{0.717} & 0.891\\ Undersampling & 0.744 & 0.712 & 0.883\\\bottomrule\end{tabular}\end{table}
+
+Both corrections raised macro F1 and lowered accuracy (Table~\ref{tab:imb}). Class weights were used from here on. The reduced feature set scored the same as the full set (macro F1 0.718 for both, to three decimals), so feature selection made the models simpler but not better.
+
+Undersampling lowered accuracy the most. The reduction in data probably deprived the models of useful information, whereas class weights correct the imbalance while keeping every student.
+\begin{table}[!htb]\centering\caption{Cross-validated macro F1 before and after tuning.}\label{tab:tune}
+\begin{tabular}{lccc}\toprule Model & Default & Tuned & SD across folds\\\midrule XGBoost & 0.709 & \textbf{0.730} & 0.013\\ Gradient boosting & 0.720 & 0.727 & 0.014\\ LightGBM & 0.722 & 0.727 & 0.020\\ Random forest & 0.716 & 0.725 & 0.014\\ Logistic regression & 0.719 & 0.724 & 0.022\\ Bagged forest & 0.725 & 0.723 & 0.019\\\bottomrule\end{tabular}\end{table}
+
+Tuning helped XGBoost most, but the differences between tuned models are smaller than the variation between folds (Table~\ref{tab:tune}). XGBoost was selected because it had the highest score.
+\subsection{Test results}
+\begin{table}[!htb]\centering\small\caption{Results on the 885 test students. Intervals are 95\% bootstrap intervals for macro F1.}\label{tab:test}
+\begin{tabular}{lcccccc}\toprule & & & & \multicolumn{3}{c}{Recall}\\\cmidrule(l){5-7} Model & Accuracy & Macro F1 (95\% interval) & AUC & Dropout & Enrolled & Graduate\\\midrule
+\textbf{XGBoost (selected)} & 0.731 & 0.684 (0.650--0.714) & 0.883 & 0.694 & 0.553 & 0.819\\
+Random forest & 0.774 & 0.725 (0.692--0.755) & 0.889 & 0.732 & 0.566 & 0.876\\
+Bagged forest & 0.765 & 0.723 (0.691--0.753) & 0.888 & 0.711 & 0.623 & 0.851\\
+LightGBM & 0.733 & 0.698 (0.664--0.727) & 0.888 & 0.690 & 0.660 & 0.787\\
+Gradient boosting & 0.730 & 0.690 (0.658--0.720) & 0.885 & 0.694 & 0.616 & 0.794\\
+Logistic regression & 0.725 & 0.690 (0.657--0.720) & 0.881 & 0.676 & 0.648 & 0.785\\
+Majority class & 0.499 & 0.222 (0.212--0.232) & 0.500 & 0.000 & 0.000 & 1.000\\\bottomrule\end{tabular}\end{table}
+
+XGBoost was correct for 73.1\% of test students and found 69.4\% of those who dropped out (Table~\ref{tab:test}). Its macro F1 was lower than in cross-validation, and the two forest models scored higher on this test set. The selection was not changed afterwards, since choosing a model by its test score would make the reported result too optimistic. The practical conclusion is that no model is clearly best, and logistic regression is competitive.
+
+\subsection{Confusion matrices}
+\begin{figure}[!htb]\centering\includegraphics[width=\linewidth]{figures/confusion_all.png}\caption{Test results for every tuned model, ordered by cross-validated score.}\label{fig:cm}\end{figure}
+
+Figure~\ref{fig:cm} shows where each model goes wrong. All of them recognise most graduates, and they rarely confuse graduates with dropouts: between 10 and 18 of the 442 graduates were labelled as dropouts.
+
+Students who were still enrolled were the hardest group. LightGBM found the most of them (105 of 159), but it also labelled 76 graduates as enrolled. The random forest found the most dropouts (208 of 284) and graduates (387 of 442). For XGBoost, only 41\% of the students it labelled as enrolled really were. This makes sense, since enrolled students sit between the other two groups: they have not finished on time, but they have not left either.
+\subsection{Feature importance}
+We measure importance by shuffling one feature at a time and recording how much the test macro F1 falls. The method is the same for every model, so the results can be compared.
+\begin{figure}[!htb]\centering\includegraphics[width=\linewidth]{figures/importance_all.png}\caption{The seven most important features for four tree models.}\label{fig:imp}\end{figure}
+
+\begin{itemize}\setlength{\itemsep}{2pt}
+\item \textbf{Academic performance} is consistently the key predictor. Second-semester units approved comes first in all four models by a wide margin (Figure~\ref{fig:imp}).
+\item \textbf{Financial stability} also matters. Whether tuition fees are up to date is second or third in every model.
+\item \textbf{Random forest} spreads importance more evenly and gives some weight to second-semester grade, course and application mode.
+\item \textbf{The boosting models} depend more heavily on their top feature, and GBM the most.
+\end{itemize}
+Beyond the top three, most scores are close to zero and the order should not be over-interpreted. Semester results are strongly related to each other, so they share importance.
+\subsection{Predicting earlier}
+\begin{table}[!htb]\centering\caption{Cross-validated XGBoost scores with the information available at each stage.}\label{tab:early}
+\begin{tabular}{lcccc}\toprule Information used & Features & Accuracy & Macro F1 & Dropout recall\\\midrule Enrolment information only & 12 & 0.614 & 0.575 & 0.568\\ Adding first semester & 17 & 0.737 & 0.693 & 0.704\\ Adding second semester & 23 & 0.771 & 0.730 & 0.746\\\bottomrule\end{tabular}\end{table}
+
+First-semester results bring most of the improvement (Table~\ref{tab:early}). A model used after one semester would lose about 0.04 in macro F1 compared with waiting for the second, while leaving more time to offer support.
+\section{Discussion and limitations}
+The models separate the three groups much better than guessing, mainly because results in the first year are closely tied to the final outcome. Careful handling of the smallest class mattered more than the choice of algorithm.
+
+The decision between a complex and a simple model is a trade-off. Logistic regression scored close to the tree models in cross-validation, and it runs faster and is easier to explain. For practical use, that could make it the better choice.
+
+There are several limitations:
+\begin{itemize}\setlength{\itemsep}{0pt}
+\item \textbf{One institution.} The results may not carry over to other institutions or countries.
+\item \textbf{Timing.} The data does not say when fee and debt status were recorded. If they were updated later, the earliest model in Table~\ref{tab:early} looks better than it would be in practice.
+\item \textbf{One test split.} Scores depend on which students are in the test set, as the gap between cross-validation and test results shows.
+\item \textbf{Cause.} The analysis does not show that paying fees, holding a scholarship or any other factor changes a student's outcome.
+\item \textbf{Fairness.} The model uses gender, age and family background. Error rates should be checked for each group before any real use, and predictions should only be used to offer support.
+\end{itemize}
+\subsection{Future work}
+\textbf{Online deployment.} This project focused on developing and validating models. A next stage could be to make the model available through a web application, where staff enter a student's details and receive a prediction. Before that, it would need testing on recent data from the institution using it, a check for unfair errors between groups, privacy safeguards, and a person making the final decision.
+
+\textbf{Modelling.} Useful next steps are repeated train and test splits, an ordered or two-step model for the enrolled group, testing on data from another institution, and combining related features into new ones.
+\section{Conclusion}
+Dropout, enrolment and graduation can be predicted with moderate accuracy from administrative and first-year data. Six tuned models performed almost equally well in cross-validation. Courses passed is the strongest signal, financial stability is the next, and one semester of results is enough to recover most of the performance.
+\section*{Data and code}
+The notebook \texttt{student\_outcome\_prediction.ipynb} reproduces the numbers and figures in this report. Repository: \url{https://github.com/ajay-raghani/student-outcome-prediction}.
+\section*{References}
+\begin{itemize}\setlength{\itemsep}{0pt}\small
+\item Casanova, J. R., Cervero, A., Núñez, J. C., Almeida, L. S., \& Bernardo, A. (2018). Factors that determine the persistence and dropout of university students. \textit{Psicothema}, 30(4), 408--414. \url{https://doi.org/10.7334/psicothema2018.155}
+\item Realinho, V., Machado, J., Baptista, L., \& Martins, M. V. (2022). Predicting student dropout and academic success. \textit{Data}, 7(11), 146. \url{https://doi.org/10.3390/data7110146}
+\item Realinho, V., Vieira Martins, M., Machado, J., \& Baptista, L. (2021). \textit{Predict Students' Dropout and Academic Success} [Dataset]. UCI Machine Learning Repository. \url{https://doi.org/10.24432/C5MC89}
+\end{itemize}
+\end{document}
